@@ -1,0 +1,5 @@
+{
+  "material": { "roughness": 0.6, "metallic": 0.2 },
+  "layers": [{ "opacity": 1 }],
+  "enabled": true
+}
