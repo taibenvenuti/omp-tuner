@@ -25,7 +25,7 @@ Ask the agent: **“Let me tune saturation on textures/wood.png from 0 to 200 in
 | `/tune off` | Stop automatic opening for this session |
 | `/tune close` | Dismiss without posting values |
 
-**Tern:** drag a slider or use −/+. Tern reports values on release, not throughout the drag. Changes are grouped over 100 ms. Use Reset to start over.
+**Tern:** drag a slider to preview changes before you release it, or use −/+ for fine adjustments. Previews start at most once every 100 ms. If rendering takes longer, the next preview uses the latest values. Older Tern versions without slider `input` events update on release. Use Reset to start over.
 
 **Standalone terminal:** with an empty prompt, use ↑/↓ to select, ←/→ to adjust, Home to reset, Enter to accept, Esc to dismiss. Inline images depend on OMP's terminal graphics support; text values remain available without graphics.
 
@@ -39,7 +39,7 @@ Call `tune` with a workspace path and optionally one to four controls. Numeric J
 {"path":"textures/wood.png","controls":[{"key":"saturation","min":0,"max":200,"step":5}]}
 ```
 
-Call `tune` with `{}` to read the current selection, or `null` as the result when closed. The tool opens controls immediately; it doesn't wait for Done. Ask before applying selected values to source files.
+Call `tune` with `{}` to read the current selection, or `null` as the result when closed. The tool opens controls immediately; it doesn't wait for Done. **Done** asks the agent to apply the accepted values to the real implementation and verify the result. It doesn't start a new agent turn or write files.
 
 ## Contributing
 

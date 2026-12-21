@@ -10,7 +10,7 @@ Working source: [chat.ts](chat.ts). Reference: the [user contract](README.md). P
 | File safety or numeric paths | `open`, `numbers` | Validation precedes replacement of a working preview |
 | Texture processing | `renderImage`, `draw` | PNG dimensions, alpha, cancellation and blob ownership |
 | Tern or terminal controls | `nativeTspConnection`, `onTerminalInput` | Both feed `change`; `done` reports the latest selection |
-| A stale preview | `registerMessageRenderer`, `change`, `dispose` | Message identity, timer, subprocess and input subscription |
+| A stale preview | `registerMessageRenderer`, `change`, `flush`, `dispose` | Throttle Tern drags, debounce keyboard edits, and never publish a closed session's frame |
 
 ## Process and output
 
