@@ -74,7 +74,7 @@ test('a successful input and its release use only one render slot', async t => {
   await app.command('close')
 })
 
-test('release during a successful texture render leaves the next slot free', async t => {
+test('dragging away and back before release leaves the next texture render slot free', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const app = host(tuner, true)
   await app.command('test/swatch.png')
@@ -85,6 +85,8 @@ test('release during a successful texture render leaves the next slot free', asy
     return Map.prototype.set.call(this, id, bytes)
   })
 
+  send('input', 0)
+  send('input', 40)
   send('input', 0)
   send('change', 0)
   await frame.promise

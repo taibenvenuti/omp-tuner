@@ -127,8 +127,8 @@ export default function tuner(pi: ExtensionAPI) {
       if (!queued || timer || rendering || active?.id !== id) return
       queued = false
       const next = values()
-      // A release can arrive while its input frame is still rendering.
-      if (next === rendered) return
+      // A drag can leave and return to the same values while a frame renders.
+      if (sliders.every(({ key }) => next[key] === rendered?.[key])) return
       rendering = true
       if (connection) delayPreview()
       try {
