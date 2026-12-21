@@ -61,6 +61,13 @@ export function host(tuner, native = false) {
     ctx, messages,
     get widget() { return widget },
     get input() { return input },
+    slider(index = 0) {
+      const { key, props } = widget.props.children[index + 1].props.children[0]
+      return (ev, value) => {
+        if (ev === 'input' && !props.input) return
+        input({ type: 'tsp', verb: 'e', body: JSON.stringify({ ev, id: `dock/${key}`, value }) })
+      }
+    },
     preview: () => render(messages.at(-1)).props.children(),
     command: args => command.handler(args, ctx),
     call: async (args = {}) => (await tool.execute('test', args, undefined, undefined, ctx)).details,

@@ -95,7 +95,10 @@ export default function tuner(pi: ExtensionAPI) {
     const values = signal(initial)
     const id = crypto.randomUUID()
     const title = basename(path)
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let timer: NodeJS.Timeout | undefined
+    let queued = false
+    let rendering = false
+    let rendered: Values | undefined
     let pending: AbortController | undefined
     let blob: string | undefined
     async function draw(next: Values) {
@@ -109,17 +112,44 @@ export default function tuner(pi: ExtensionAPI) {
       blob = bytes && registerBlob(bytes, 'image/png')
       // The terminal image painter needs the PNG's IHDR dimensions.
       preview.set({ id, blob, caption, w: bytes?.readUInt32BE(16), h: bytes?.readUInt32BE(20) })
+      rendered = next
       if (previous && previous !== blob) releaseBlob(previous)
+    }
+    function delayPreview() {
+      timer = setTimeout(() => {
+        timer = undefined
+        flush()
+      }, 100)
+    }
+    // A drag must not keep restarting a slow Pillow process. Both the timer
+    // and the current render must finish before we sample the latest values.
+    async function flush() {
+      if (!queued || timer || rendering || active?.id !== id) return
+      queued = false
+      const next = values()
+      // A release can arrive while its input frame is still rendering.
+      if (next === rendered) return
+      rendering = true
+      if (connection) delayPreview()
+      try {
+        await draw(next)
+      } catch (error) {
+        if (error.name !== 'AbortError' && active?.id === id) ctx.ui.notify(String(error), 'error')
+      } finally {
+        rendering = false
+        if (queued) flush()
+      }
     }
     function change(next: Values) {
       values.set(next)
-      pending?.abort()
-      clearTimeout(timer)
-      timer = setTimeout(() => {
-        draw(next).catch(error => {
-          if (error.name !== 'AbortError' && active?.id === id) ctx.ui.notify(String(error), 'error')
-        })
-      }, 100)
+      queued = true
+      if (connection) {
+        flush()
+      } else {
+        pending?.abort()
+        clearTimeout(timer)
+        delayPreview()
+      }
     }
     function adjust(index: number, direction: number) {
       const { key, min, max, step } = sliders[index]
@@ -128,7 +158,11 @@ export default function tuner(pi: ExtensionAPI) {
       if (next !== current) change({ ...values(), [key]: Number(next.toPrecision(14)) })
     }
     function done() {
-      pi.sendMessage({ customType: 'tuner-values', content: `${rel}: ${JSON.stringify(values())}`, display: true })
+      pi.sendMessage({
+        customType: 'tuner-values',
+        content: `Apply these accepted values to the real implementation, not a temporary copy. Verify it uses them.\n${rel}: ${JSON.stringify(values())}`,
+        display: true,
+      })
       close(ctx)
     }
     close(ctx)
@@ -140,10 +174,16 @@ export default function tuner(pi: ExtensionAPI) {
       if (event.type !== 'tsp' || event.verb !== 'e' || !event.body.includes(prefix)) return
       let frame
       try { frame = JSON.parse(event.body) } catch { return }
-      if (frame?.ev !== 'change' || typeof frame.id !== 'string' || typeof frame.value !== 'number') return
+      if (frame?.ev !== 'input' && frame?.ev !== 'change') return
+      if (typeof frame.id !== 'string' || !Number.isFinite(frame.value)) return
       const control = sliders.find((_, i) => frame.id.endsWith(`/${prefix}${i}`))
       if (!control || frame.value < control.min || frame.value > control.max) return
-      change({ ...values(), [control.key]: frame.value })
+      const current = values()
+      if (current[control.key] !== frame.value) {
+        change({ ...current, [control.key]: frame.value })
+      } else if (frame.ev === 'change' && current !== rendered) {
+        change(current)
+      }
     })
     active = { id, path: rel, values, dispose() {
       unsubscribe?.()
@@ -187,7 +227,7 @@ export default function tuner(pi: ExtensionAPI) {
     ctx.ui.setWidget('tuner', () => jsx('col', { children: [
       jsx('row', { children: [text(() => title), button('Reset', () => change(initial)), button('Done', done)] }),
       ...sliders.map(({ key, ...range }, index) => jsx('row', { children: [
-        jsx('slider', { ...range, flex: 1, label: key, value: () => values()[key] }, `${prefix}${index}`),
+        jsx('slider', { ...range, input: true, flex: 1, label: key, value: () => values()[key] }, `${prefix}${index}`),
         button('−', () => adjust(index, -1)),
         button('+', () => adjust(index, 1)),
       ] })),
@@ -196,7 +236,7 @@ export default function tuner(pi: ExtensionAPI) {
 
   pi.registerTool({
     name: 'tune', label: 'Tune in chat', loadMode: 'essential', approval: 'read',
-    description: 'When asked to tune a value, open native sliders above the composer and a linked in-chat preview. Pass a workspace texture path (saturation, brightness, contrast in %, hue in degrees) or JSON path (dot-separated numeric keys). Omit controls to infer up to four. Call without path to read current values. Preview only; Done sends settings to chat.',
+    description: 'When asked to tune a value, open native sliders above the composer and a linked in-chat preview. Pass the texture (saturation, brightness, contrast in %, hue in degrees) or JSON file (dot-separated numeric keys) used by the real implementation. Omit controls to infer up to four. Call without path to read current values. This tool only previews. After Done, incorporate the accepted values into the real implementation and verify the result.',
     parameters: T.Object({ path: T.Optional(T.String()), controls: T.Optional(T.Array(T.Object({
       key: T.String(), min: T.Optional(T.Number()), max: T.Optional(T.Number()), step: T.Optional(T.Number()),
     }))) }),
