@@ -43,6 +43,10 @@ test('a held drag previews intermediate values and keeps the final release', asy
   const send = app.slider()
   const caption = () => app.preview()[1].props.spans()[0].t
   send('input', 0.1)
+  t.mock.timers.tick(99)
+  assert.equal((await app.call()).values[key], 0.1)
+  assert.match(caption(), /roughness: 0\.6$/)
+  t.mock.timers.tick(1)
   assert.match(caption(), /roughness: 0\.1$/)
   for (const value of [0.2, 0.3, 0.4]) {
     t.mock.timers.tick(30)
@@ -65,6 +69,7 @@ test('a successful input and its release use only one render slot', async t => {
   const app = host(tuner, true)
   await app.command(path)
   const send = app.slider()
+  t.mock.timers.tick(100)
   send('input', 0.2)
   send('change', 0.2)
   assert.equal((await app.call()).values[key], 0.2)
@@ -85,6 +90,7 @@ test('dragging away and back before release leaves the next texture render slot 
     return Map.prototype.set.call(this, id, bytes)
   })
 
+  t.mock.timers.tick(100)
   send('input', 0)
   send('input', 40)
   send('input', 0)
@@ -114,6 +120,7 @@ test('slow texture previews finish in order without rendering every drag step', 
     nextFrame = last
     return Map.prototype.set.call(this, id, bytes)
   })
+  t.mock.timers.tick(100)
   send('input', 0)
   t.mock.timers.tick(100)
   send('input', 40)
@@ -127,8 +134,8 @@ test('slow texture previews finish in order without rendering every drag step', 
   await app.command('close')
 })
 
-for (const timing of ['before', 'after']) {
-  test(`release ${timing} a failed drag render retries the selected value`, async t => {
+for (const timing of ['while queued', 'while rendering', 'after failure']) {
+  test(`release ${timing} retries the selected value if its preview fails`, async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const app = host(tuner, true)
     await app.command('test/swatch.png')
@@ -136,23 +143,61 @@ for (const timing of ['before', 'after']) {
     const failed = Promise.withResolvers()
     const recovered = Promise.withResolvers()
     app.ctx.ui.notify = failed.resolve
+    const queued = timing === 'while queued'
+    const failedFrame = queued ? 2 : 1
+    let frame = 0
     t.mock.method(blobs, 'set', function (id, bytes) {
-      recovered.resolve()
+      if (++frame === failedFrame) throw Error('Preview unavailable')
+      if (frame > failedFrame) recovered.resolve()
       return Map.prototype.set.call(this, id, bytes)
-    }).mock.mockImplementationOnce(() => { throw Error('Preview unavailable') })
+    })
 
+    t.mock.timers.tick(100)
+    if (queued) {
+      send('input', 40)
+      t.mock.timers.tick(100)
+    }
     send('input', 0)
-    if (timing === 'before') send('change', 0)
+    if (timing !== 'after failure') send('change', 0)
     assert.match(await failed.promise, /Preview unavailable/)
     assert.equal((await app.call()).values.saturation, 0)
-    assert.match(app.preview()[1].props.spans()[0].t, /saturation: 100 /)
-    if (timing === 'after') send('change', 0)
+    assert.ok(app.preview()[1].props.spans()[0].t.includes(`saturation: ${queued ? 40 : 100} `))
+    if (timing === 'after failure') send('change', 0)
     t.mock.timers.tick(100)
     await recovered.promise
     assert.match(app.preview()[1].props.spans()[0].t, /saturation: 0 /)
     await app.command('close')
   })
 }
+
+test('a queued release retries only once, leaving the next render slot free', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const app = host(tuner, true)
+  await app.command('test/swatch.png')
+  const send = app.slider()
+  const first = Promise.withResolvers()
+  const retry = Promise.withResolvers()
+  const next = Promise.withResolvers()
+  let failures = 0
+  app.ctx.ui.notify = () => (++failures === 1 ? first : retry).resolve()
+  t.mock.method(blobs, 'set', function (id, bytes) {
+    if (failures < 2) throw Error('Preview unavailable')
+    next.resolve()
+    return Map.prototype.set.call(this, id, bytes)
+  })
+
+  send('input', 0)
+  send('change', 0)
+  t.mock.timers.tick(100)
+  await first.promise
+  t.mock.timers.tick(100)
+  await retry.promise
+  t.mock.timers.tick(100)
+  send('input', 40)
+  await next.promise
+  assert.match(app.preview()[1].props.spans()[0].t, /saturation: 40 /)
+  await app.command('close')
+})
 
 test('native events are scoped to one slider and one tuning session', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -163,6 +208,7 @@ test('native events are scoped to one slider and one tuning session', async t =>
   assert.equal((await app.call()).values[key], 0.6)
   send('change', 0.35)
   assert.equal((await app.call()).values[key], 0.35)
+  t.mock.timers.tick(100)
   assert.match(app.preview()[1].props.spans()[0].t, /roughness: 0\.35/)
   await app.command(path)
   send('change', 0.7)

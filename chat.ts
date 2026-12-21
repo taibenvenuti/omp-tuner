@@ -30,6 +30,7 @@ image.save(sys.stdout.buffer, 'PNG')`
 
 type Control = { key: string; min?: number; max?: number; step?: number }
 type Values = Record<string, number>
+type PreviewRequest = 'input' | 'change' | 'retry'
 const text = (value: () => string) => jsx('text', { spans: () => [{ t: value() }] })
 
 function numbers(value: unknown, path = '', result: Values = Object.create(null)): Values {
@@ -96,12 +97,13 @@ export default function tuner(pi: ExtensionAPI) {
     const id = crypto.randomUUID()
     const title = basename(path)
     let timer: NodeJS.Timeout | undefined
-    let queued = false
+    let queued: PreviewRequest | undefined
     let rendering = false
     let rendered: Values | undefined
     let pending: AbortController | undefined
     let blob: string | undefined
     async function draw(next: Values) {
+      if (connection) delayPreview()
       const controller = pending = new AbortController()
       const caption = `${title}  ·  ` + Object.entries(next).map(([k,v]) => `${k}: ${v}`).join('   ')
       const bytes = json ? undefined : (await run('python', ['-E', '-P', '-c', renderImage, path, JSON.stringify({ ...filters, ...next })], {
@@ -125,24 +127,27 @@ export default function tuner(pi: ExtensionAPI) {
     // and the current render must finish before we sample the latest values.
     async function flush() {
       if (!queued || timer || rendering || active?.id !== id) return
-      queued = false
+      const request = queued
+      queued = undefined
       const next = values()
       // A drag can leave and return to the same values while a frame renders.
       if (sliders.every(({ key }) => next[key] === rendered?.[key])) return
       rendering = true
-      if (connection) delayPreview()
       try {
         await draw(next)
       } catch (error) {
-        if (error.name !== 'AbortError' && active?.id === id) ctx.ui.notify(String(error), 'error')
+        if (error.name !== 'AbortError' && active?.id === id) {
+          if (request === 'change' && !queued) queued = 'retry'
+          ctx.ui.notify(String(error), 'error')
+        }
       } finally {
         rendering = false
         if (queued) flush()
       }
     }
-    function change(next: Values) {
+    function change(next: Values, request: PreviewRequest = 'input') {
       values.set(next)
-      queued = true
+      queued = request
       if (connection) {
         flush()
       } else {
@@ -180,9 +185,11 @@ export default function tuner(pi: ExtensionAPI) {
       if (!control || frame.value < control.min || frame.value > control.max) return
       const current = values()
       if (current[control.key] !== frame.value) {
-        change({ ...current, [control.key]: frame.value })
+        change({ ...current, [control.key]: frame.value }, frame.ev)
       } else if (frame.ev === 'change' && current !== rendered) {
-        change(current)
+        // Before the first attempt, reserve a retry. Otherwise the release is the retry.
+        if (queued === 'input') queued = 'change'
+        else if (!queued) change(current, 'retry')
       }
     })
     active = { id, path: rel, values, dispose() {
