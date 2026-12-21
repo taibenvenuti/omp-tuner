@@ -123,6 +123,9 @@ export default function tuner(pi: ExtensionAPI) {
         flush()
       }, 100)
     }
+    function sameValues(a: Values, b: Values | undefined) {
+      return sliders.every(({ key }) => a[key] === b?.[key])
+    }
     // A drag must not keep restarting a slow Pillow process. Both the timer
     // and the current render must finish before we sample the latest values.
     async function flush() {
@@ -130,14 +133,14 @@ export default function tuner(pi: ExtensionAPI) {
       const request = queued
       queued = undefined
       const next = values()
-      // A drag can leave and return to the same values while a frame renders.
-      if (sliders.every(({ key }) => next[key] === rendered?.[key])) return
+      if (sameValues(next, rendered)) return
       rendering = true
       try {
         await draw(next)
       } catch (error) {
         if (error.name !== 'AbortError' && active?.id === id) {
-          if (request === 'change' && !queued) queued = 'retry'
+          // Returning to the failed values queues their retry, not a fresh attempt.
+          if (queued ? sameValues(next, values()) : request === 'change') queued = 'retry'
           ctx.ui.notify(String(error), 'error')
         }
       } finally {
